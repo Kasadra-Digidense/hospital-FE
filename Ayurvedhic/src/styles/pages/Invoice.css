@@ -354,9 +354,202 @@ select {
 .patient-summary-card {
   background: white;
   border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 24px;
+  border-radius: 12px;
+  padding: 14px 18px;
   background: linear-gradient(to bottom right, #ffffff, #f8fafc);
+}
+
+.patient-type-section {
+  margin-top: 12px;
+  padding: 14px 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  scroll-margin-block: 20px;
+}
+
+.patient-type-section.has-error {
+  border-color: #dc2626;
+  background: #fffafa;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.06);
+}
+
+.patient-type-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.patient-type-heading h3 {
+  margin: 0;
+  color: var(--primary);
+  font-size: 16px;
+}
+
+.patient-type-heading > span,
+.patient-type-option > span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.patient-type-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.patient-type-option {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1.5px solid;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #334155;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.patient-type-option.op-option {
+  border-color: #a7d6bd;
+  background: #f3faf6;
+}
+
+.patient-type-option.ip-option {
+  border-color: #f2c99f;
+  background: #fff8f1;
+}
+
+.patient-type-option.selected {
+  box-shadow: 0 0 0 2px currentColor;
+}
+
+.patient-type-option.op-option.selected {
+  border-color: #27734b;
+  background: #e7f4ec;
+  color: #1d603d;
+}
+
+.patient-type-option.ip-option.selected {
+  border-color: #c76b1b;
+  background: #fff0df;
+  color: #9a4f10;
+}
+
+.patient-type-option:focus-visible {
+  outline: 3px solid rgba(27, 67, 50, 0.2);
+  outline-offset: 2px;
+}
+
+.patient-type-option-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #334155;
+}
+
+.patient-type-option strong {
+  font-size: 14px;
+}
+
+.patient-type-option-title svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.patient-type-option.op-option .patient-type-option-title svg {
+  color: #27734b;
+}
+
+.patient-type-option.ip-option .patient-type-option-title svg {
+  color: #c76b1b;
+}
+
+.patient-type-current {
+  margin-top: 8px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.optional-label {
+  margin-left: 9px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.skip-room-btn {
+  margin-top: 12px;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.op-api-notice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 13px;
+}
+
+@media (max-width: 520px) {
+  .patient-type-section {
+    padding: 12px;
+  }
+
+  .patient-type-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .patient-type-options {
+    gap: 8px;
+  }
+
+  .patient-type-option {
+    padding: 9px;
+  }
+
+  .patient-summary-card {
+    padding: 12px;
+  }
+
+  .patient-summary-card .card-header {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .patient-summary-card .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+}
+
+@media (max-width: 360px) {
+  .patient-type-options {
+    grid-template-columns: 1fr;
+  }
 }
 
 .card-header {
@@ -383,8 +576,8 @@ select {
 
 .card-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 18px;
 }
 
 .info-grp {
@@ -394,7 +587,7 @@ select {
 }
 
 .info-grp.full {
-  grid-column: span 2;
+  grid-column: 1 / -1;
 }
 
 .info-grp strong {
@@ -454,14 +647,18 @@ select {
 
 .doctor-select-wrapper {
   width: 100%;
+  min-width: 0;
 }
 
 .doctor-select {
   width: 100%;
-  padding: 14px 44px 14px 20px;
-  border-radius: 12px;
+  min-width: 0;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 44px 0 16px;
+  border-radius: 10px;
   border: 1.5px solid #e2e8f0;
-  font-size: 15px;
+  font-size: 14px;
   transition: all 0.2s;
   background: #f8fafc;
   appearance: none;

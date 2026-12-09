@@ -15,13 +15,13 @@ import { clearPatientError, createPatient } from "../features/patientSlice";
 //   { id: "D005", name: "Dr. Rajesh Varma — Skin & Cosmetology" },
 // ];
 
-const generateMRD = () => {
-  const now = new Date();
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `MRD-${yy}${mm}-${rand}`;
-};
+// const generateMRD = () => {
+//   const now = new Date();
+//   const yy = String(now.getFullYear()).slice(-2);
+//   const mm = String(now.getMonth() + 1).padStart(2, "0");
+//   const rand = Math.floor(1000 + Math.random() * 9000);
+//   return `MRD-${yy}${mm}-${rand}`;
+// };
 
 const getTodayDate = () => {
   const now = new Date();
@@ -42,6 +42,7 @@ const buildInitialForm = () => ({
   phone: "",
   altPhone: "",
   email: "",
+
   // Section 2 — Address
   houseName: "",
   street: "",
@@ -50,10 +51,9 @@ const buildInitialForm = () => ({
   state: "",
   country: "India",
   pincode: "",
-  // Section 3 — Hospital
-  mrdNumber: generateMRD(),
+
+  // Section 3 — Registration
   registrationDate: getTodayDate(),
-  consultantDoctor: "",
 });
 
 const getPatientField = (patient, ...keys) => {
@@ -141,12 +141,11 @@ const PatientRegister = () => {
 
     const payload = {
       name: formData.name.trim(),
-      phone: formData.phone,
-      place: formData.city.trim(),
       gender: formData.gender,
       age: Number(formData.age),
-      altPhone: formData.altPhone || null,
-      email: formData.email || null,
+      phone: formData.phone,
+      altPhone: formData.altPhone.trim() || null,
+      email: formData.email.trim() || null,
       address: {
         houseName: formData.houseName,
         street: formData.street,
@@ -156,9 +155,8 @@ const PatientRegister = () => {
         country: formData.country,
         pincode: formData.pincode,
       },
-      mrdNumber: formData.mrdNumber,
+      place: formData.city.trim(),
       registrationDate: formData.registrationDate,
-      // consultantDoctor: formData.consultantDoctor,
     };
 
     const result = await dispatch(createPatient(payload));
@@ -198,15 +196,16 @@ const PatientRegister = () => {
             <div className="pr-success-row">
               <span className="pr-success-label">MRD Number</span>
               <span className="pr-success-value pr-success-mrd">
-                {getPatientField(savedPatient, "mrdNumber", "mrd_number") || "-"}
+                {getPatientField(savedPatient, "mrdNumber", "mrd_number") ||
+                  "-"}
               </span>
             </div>
-            <div className="pr-success-row">
+            {/* <div className="pr-success-row">
               <span className="pr-success-label">IP Number</span>
               <span className="pr-success-value">
                 {getPatientField(savedPatient, "ipNumber", "ip_number") || "-"}
               </span>
-            </div>
+            </div> */}
             <div className="pr-success-row">
               <span className="pr-success-label">Registration Date</span>
               <span className="pr-success-value">
