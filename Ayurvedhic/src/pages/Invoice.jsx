@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo, useEffect } from "react";
+﻿import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import "../styles/pages/Invoice.css";
 import "../styles/pages/PatientDetails.css";
@@ -38,6 +38,12 @@ const INITIAL_ADMISSION_DATA = {
   admissionDate: "",
   dischargeDate: "",
   consultant: "",
+  doctorId: "",
+};
+const getCurrentDateInputValue = () => {
+  const date = new Date();
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 10);
 };
 const createInitialRoomCharges = () => [
   { room: "", days: 0, rate: 0, amount: 0, showList: false },
@@ -88,15 +94,15 @@ const normalizeTreatment = (treatment) => ({
     "",
   rate: Number(
     treatment.item_rate ??
-    treatment.itemRate ??
-    treatment.item_price ??
-    treatment.itemPrice ??
-    treatment.rate ??
-    treatment.amount ??
-    treatment.price ??
-    treatment.fee ??
-    treatment.charge ??
-    0,
+      treatment.itemRate ??
+      treatment.item_price ??
+      treatment.itemPrice ??
+      treatment.rate ??
+      treatment.amount ??
+      treatment.price ??
+      treatment.fee ??
+      treatment.charge ??
+      0,
   ),
 });
 
@@ -111,6 +117,13 @@ const normalizePatient = (patient) => ({
   place: patient.place,
   mrd: patient.mrdNumber ?? patient.mrd_number,
   ipNumber: patient.ipNumber ?? patient.ip_number,
+  opNumber:
+    patient.opNumber ??
+    patient.op_number ??
+    patient.opNo ??
+    patient.op_no ??
+    patient.opNumberText ??
+    patient.op_number_text,
   registrationDate: patient.registrationDate ?? patient.registration_date,
   address: buildPatientAddress(
     patient.address ?? {
@@ -193,17 +206,22 @@ const Invoice = () => {
   const [isEditingFromPreview, setIsEditingFromPreview] = useState(false);
   const [isPreviewPrinting, setIsPreviewPrinting] = useState(false);
   const [validationErrors, setValidationErrors] = useState({});
+  const pendingScrollTarget = useRef(null);
 
   // PAGE 1: Patient Data
   const [selectedPatient, setSelectedPatient] = useState(null);
+  const [patientType, setPatientType] = useState("");
   const [patientSearch, setPatientSearch] = useState("");
   const [showPatientList, setShowPatientList] = useState(false);
+  const [visitDate, setVisitDate] = useState(getCurrentDateInputValue);
+  const [showOpRoomSection, setShowOpRoomSection] = useState(false);
 
   // Quick-Edit Patient Drawer (Invoice Step 1)
-  const [patientDrawer, setPatientDrawer] = useState({ isOpen: false, formData: null });
+  const [patientDrawer, setPatientDrawer] = useState({
+    isOpen: false,
+    formData: null,
+  });
   const [drawerSaving, setDrawerSaving] = useState(false);
-
-
 
   const openPatientDrawer = () => {
     if (!selectedPatient) return;
@@ -211,7 +229,7 @@ const Invoice = () => {
 
     // Try to find the raw patient object from the invoice patients list
     const raw = patients.find(
-      (pt) => String(pt.id) === String(selectedPatient.id)
+      (pt) => String(pt.id) === String(selectedPatient.id),
     );
 
     const addressObj = (raw && (raw.address || {})) || {};
@@ -225,7 +243,8 @@ const Invoice = () => {
         phone: selectedPatient.phone || "",
         email: selectedPatient.email || "",
         // address fields: prefer structured address from raw patient, fall back to top-level fields
-        houseName: addressObj.houseName || raw?.houseName || raw?.house_name || "",
+        houseName:
+          addressObj.houseName || raw?.houseName || raw?.house_name || "",
         street: addressObj.street || raw?.street || "",
         city: addressObj.city || raw?.city || raw?.place || "",
         district: addressObj.district || raw?.district || "",
@@ -233,7 +252,6 @@ const Invoice = () => {
         pincode: addressObj.pincode || raw?.pincode || raw?.pin || "",
       },
     });
-
   };
 
   const handleDrawerChange = (e) => {
@@ -271,7 +289,10 @@ const Invoice = () => {
 
       // Only update UI if backend update succeeded
       if (editPatient.fulfilled.match(result)) {
-        const builtAddress = buildPatientAddress(payload.address, payload.place);
+        const builtAddress = buildPatientAddress(
+          payload.address,
+          payload.place,
+        );
         setSelectedPatient((prev) => ({
           ...prev,
           name: payload.name,
@@ -355,6 +376,25 @@ const Invoice = () => {
   }, [activeStep]);
 
   useEffect(() => {
+    const pendingTarget = pendingScrollTarget.current;
+    if (!pendingTarget) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(pendingTarget.id);
+      if (!target) return;
+
+      const scrollTarget = target.matches("input, select, textarea")
+        ? target.closest(".modern-field") || target
+        : target;
+      scrollTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (pendingTarget.focus) target.focus({ preventScroll: true });
+      pendingScrollTarget.current = null;
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedPatient, validationErrors]);
+
+  useEffect(() => {
     if (!treatmentsFetchLoading && treatments.length === 0) {
       dispatch(fetchTreatmentCatalog());
     }
@@ -400,7 +440,6 @@ const Invoice = () => {
     additionalCharges,
     payments,
     advanceAmount,
-
   ]);
 
   // Compute UI-only discount (flat or percent) and final payable preview (doesn't mutate existing totals or payload)
@@ -417,12 +456,7 @@ const Invoice = () => {
   }, [discountType, discountValue, totals?.gross]);
 
   const balance = useMemo(() => {
-    return (
-      totals.gross -
-      discountAmount -
-      totals.advance -
-      totals.currentPaid
-    );
+    return totals.gross - discountAmount - totals.advance - totals.currentPaid;
   }, [totals, discountAmount]);
 
   const finalPayableUI = useMemo(() => {
@@ -434,23 +468,28 @@ const Invoice = () => {
   }, [totals, discountAmount]);
 
   // HANDLERS
+
   const validateStep = (step) => {
     const errors = {};
 
-    if (step === 1 && !selectedPatient?.id) {
-      errors.patient = "Please select a patient to continue.";
+    if (step === 1) {
+      if (!selectedPatient?.id) {
+        errors.patient = "Please select a patient to continue.";
+      } else if (!patientType) {
+        errors.patientType = "Please select OP or IP billing to continue.";
+      }
     }
 
     if (step === 2) {
-      if (!admissionData.admissionDate) {
-        errors.admissionDate = "Admission date is required.";
+      if (patientType === "IP") {
+        if (!admissionData.admissionDate) {
+          errors.admissionDate = "Admission date is required.";
+        }
+      } else if (patientType === "OP" && !visitDate) {
+        errors.visitDate = "Visit date is required.";
       }
 
-      if (!admissionData.dischargeDate) {
-        errors.dischargeDate = "Discharge date is required.";
-      }
-
-      if (!admissionData.consultant) {
+      if (!admissionData.doctorId) {
         errors.consultant = "Please select a consultant doctor.";
       }
     }
@@ -460,6 +499,21 @@ const Invoice = () => {
 
   const showValidationErrors = (step) => {
     const errors = validateStep(step);
+    const firstError = Object.keys(errors)[0];
+    const errorTargets = {
+      patient: "invoice-patient-search",
+      patientType: "invoice-validation-patientType",
+      admissionDate: "invoice-admissionDate",
+      dischargeDate: "invoice-dischargeDate",
+      visitDate: "invoice-visitDate",
+      consultant: "invoice-consultant",
+    };
+    pendingScrollTarget.current = firstError
+      ? {
+          id: errorTargets[firstError],
+          focus: firstError !== "patientType",
+        }
+      : null;
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -494,10 +548,19 @@ const Invoice = () => {
   const prevStep = () => goToStep(Math.max(activeStep - 1, 1));
 
   const handlePatientSelect = (p) => {
+    pendingScrollTarget.current = {
+      id: "invoice-patient-type",
+      focus: false,
+    };
     setSelectedPatient(p);
+    setPatientType("");
     setPatientSearch(p.name);
     setShowPatientList(false);
-    setValidationErrors((prev) => ({ ...prev, patient: "" }));
+    setValidationErrors((prev) => ({
+      ...prev,
+      patient: "",
+      patientType: "",
+    }));
   };
 
   const handleRoomRowChange = (index, field, value) => {
@@ -602,7 +665,16 @@ const Invoice = () => {
   const roomOptions = useMemo(() => rooms.map(normalizeRoom), [rooms]);
 
   const doctorOptions = useMemo(
-    () => doctors.map(getDoctorName).filter(Boolean),
+    () =>
+      doctors
+        .map((doctor) => {
+          const rawId = doctor?.id ?? doctor?.doctor_id ?? doctor?.doctorId;
+          const id = Number(rawId);
+          const name = getDoctorName(doctor);
+
+          return Number.isFinite(id) && id > 0 && name ? { id, name } : null;
+        })
+        .filter(Boolean),
     [doctors],
   );
 
@@ -634,6 +706,10 @@ const Invoice = () => {
       (p.phone || "").includes(patientSearch),
   );
   const generatedBillNumber = getInvoiceBillNumber(createdInvoice);
+  const opNumber =
+  createdInvoice?.invoice?.op_number ?? null;
+  const ipNumber =
+  createdInvoice?.invoice?.ip_number ?? null;
   const printableRoomCharges = roomCharges.filter((row) => row.room);
   const printableTreatmentCharges = treatmentCharges.filter(
     (row) => row.treatment,
@@ -648,8 +724,24 @@ const Invoice = () => {
       throw new Error("Please select a patient before generating the invoice.");
     }
 
-    if (!admissionData.admissionDate || !admissionData.dischargeDate) {
-      throw new Error("Please enter admission and discharge dates.");
+    if (!["OP", "IP"].includes(patientType)) {
+      throw new Error("Please select a valid billing type.");
+    }
+
+    if (!admissionData.doctorId) {
+      throw new Error("Please select a doctor.");
+    }
+
+    if (!admissionData.consultant) {
+      throw new Error("Please select a doctor.");
+    }
+
+    if (patientType === "OP" && !visitDate) {
+      throw new Error("Please enter the OP visit date.");
+    }
+
+    if (patientType === "IP" && !admissionData.admissionDate) {
+      throw new Error("Please enter the IP admission date.");
     }
 
     const getRoomId = (roomName) =>
@@ -697,9 +789,18 @@ const Invoice = () => {
 
     return {
       patient_id: selectedPatient.id,
-      admission_date: admissionData.admissionDate,
-      discharge_date: admissionData.dischargeDate,
-      bill_date: admissionData.dischargeDate,
+      billing_type: patientType,
+      doctor_id: Number(admissionData.doctorId),
+
+      ...(patientType === "OP"
+        ? {
+            visit_date: visitDate,
+          }
+        : {
+            admission_date: admissionData.admissionDate,
+            discharge_date: admissionData.dischargeDate || null,
+          }),
+
       consultant: admissionData.consultant,
       discount: toNumber(discountAmount),
       room_total: totals.roomTotal,
@@ -709,8 +810,10 @@ const Invoice = () => {
       advance_amount: totals.advance,
       total_paid: totals.totalPaid,
       balance: balance,
+
       room_charges: invoiceRoomCharges,
       treatment_charges: invoiceTreatmentCharges,
+
       additional_charges: additionalCharges
         .filter((row) => row.type)
         .map((row) => ({
@@ -719,6 +822,7 @@ const Invoice = () => {
           unit_price: toNumber(row.rate),
           total: toNumber(row.amount),
         })),
+
       payments: payments
         .filter((row) => row.method)
         .map((row) => ({
@@ -742,8 +846,11 @@ const Invoice = () => {
     setActiveStep(1);
     setValidationErrors({});
     setSelectedPatient(null);
+    setPatientType("");
     setPatientSearch("");
     setShowPatientList(false);
+    setVisitDate(getCurrentDateInputValue());
+    setShowOpRoomSection(false);
     setAdmissionData(INITIAL_ADMISSION_DATA);
     setRoomCharges(createInitialRoomCharges());
     setTreatmentCharges(createInitialTreatmentCharges());
@@ -787,11 +894,11 @@ const Invoice = () => {
       style={
         isPreview
           ? {
-            margin: "0 auto",
-            transformOrigin: "top center",
-            boxShadow: "0 10px 30px rgba(0,0,0,0.1)",
-            border: "1px solid #e2e8f0",
-          }
+              margin: "0 auto",
+              transformOrigin: "top center",
+              boxShadow: "0 10px 30px rgba(0,0,0,0.1)",
+              border: "1px solid #e2e8f0",
+            }
           : {}
       }
     >
@@ -811,7 +918,10 @@ const Invoice = () => {
 
       {/* ── TITLE BAND ── */}
       <div className="pb-title-band">
-        <span>DISCHARGE BILL {isPreview && "(PREVIEW)"}</span>
+        <span>
+          {patientType === "OP" ? "OUTPATIENT BILL" : "INPATIENT BILL"}{" "}
+          {isPreview && "(PREVIEW)"}
+        </span>
       </div>
 
       {/* ── PATIENT INFO ── */}
@@ -843,17 +953,45 @@ const Invoice = () => {
         </div>
         <div className="pb-info-cell" style={{ position: "relative" }}>
           <div className="pb-kv-alt">
+            <strong>Patient Type: {patientType || "-"}</strong>
+          </div>
+          <div className="pb-kv-alt">
             <strong>MRD No: {selectedPatient?.mrd || "-"}</strong>
           </div>
-          <div className="pb-kv-alt">
-            <strong>IP No: {selectedPatient?.ipNumber || "-"}</strong>
-          </div>
-          <div className="pb-kv-alt">
-            Admission :{formatBillDate(admissionData.admissionDate)}
-          </div>
-          <div className="pb-kv-alt">
-            Discharge :{formatBillDate(admissionData.dischargeDate)}
-          </div>
+          {patientType === "IP" ? (
+            <>
+              <div className="pb-kv-alt">
+                <strong>IP No: {isPreview ? "-" : ipNumber || "-"}</strong>
+              </div>
+              <div className="pb-kv-alt">
+                Admission :{formatBillDate(
+                  isPreview
+                    ? admissionData.admissionDate
+                    : createdInvoice?.invoice?.admission_date
+                )}
+              </div>
+              <div className="pb-kv-alt">
+                Discharge :{formatBillDate(
+                  isPreview
+                    ? admissionData.dischargeDate
+                    : createdInvoice?.invoice?.discharge_date
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="pb-kv-alt">
+                <strong>OP No: {isPreview ? "-" : opNumber || "-"}</strong>
+              </div>
+              <div className="pb-kv-alt">
+                Visit Date :{formatBillDate(
+                  isPreview
+                    ? visitDate
+                    : createdInvoice?.invoice?.visit_date
+                )}
+              </div>
+            </>
+          )}
           {isPreview && (
             <button
               className="preview-edit-btn"
@@ -871,10 +1009,18 @@ const Invoice = () => {
           <div className="pb-kv-alt">
             Consultant : {admissionData.consultant || "-"}
           </div>
-          <div className="pb-kv-alt">
-            Date : {formatBillDate(admissionData.dischargeDate || new Date())}
-          </div>
-          <div className="pb-kv-alt">Days : {calculatedDays || 0}</div>
+          {patientType === "IP" && (
+            <div className="pb-kv-alt">
+              Days :{(
+                isPreview
+                  ? admissionData.admissionDate && admissionData.dischargeDate
+                  : createdInvoice?.invoice?.admission_date &&
+                    createdInvoice?.invoice?.discharge_date
+              )
+                ? ` ${calculatedDays}`
+                : " -"}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1113,8 +1259,9 @@ const Invoice = () => {
 
   return (
     <div
-      className={`invoice-container ${activeStep === 6 ? "print-ready" : ""} ${isPreviewPrinting ? "preview-print-mode" : ""
-        }`}
+      className={`invoice-container ${activeStep === 6 ? "print-ready" : ""} ${
+        isPreviewPrinting ? "preview-print-mode" : ""
+      }`}
       onClick={() => {
         setShowPatientList(false);
         setRoomCharges((prev) => prev.map((r) => ({ ...r, showList: false })));
@@ -1179,6 +1326,7 @@ const Invoice = () => {
                       className={`dropdown-input-wrapper ${showPatientList ? "open" : ""}`}
                     >
                       <input
+                        id="invoice-patient-search"
                         type="text"
                         aria-invalid={Boolean(validationErrors.patient)}
                         className={
@@ -1237,7 +1385,11 @@ const Invoice = () => {
                       )}
                     </div>
                     {validationErrors.patient && (
-                      <span className="pr-field-error">
+                      <span
+                        id="invoice-validation-patient"
+                        className="pr-field-error"
+                        tabIndex={-1}
+                      >
                         {validationErrors.patient}
                       </span>
                     )}
@@ -1246,7 +1398,13 @@ const Invoice = () => {
                   {selectedPatient && (
                     <div className="patient-summary-card animate-fade-in">
                       <div className="card-header">
-                        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "10px",
+                          }}
+                        >
                           <h3>Patient Summary</h3>
                           <span className="badge">Verified</span>
                         </div>
@@ -1289,96 +1447,206 @@ const Invoice = () => {
                       </div>
                     </div>
                   )}
+                  {selectedPatient && (
+                    <section
+                      id="invoice-patient-type"
+                      className={`patient-type-section animate-fade-in${validationErrors.patientType ? " has-error" : ""}`}
+                    >
+                      <div className="patient-type-heading">
+                        <h3>Patient Type</h3>
+                        <span>Choose billing type</span>
+                      </div>
+                      <div className="patient-type-options">
+                        {[
+                          {
+                            value: "OP",
+                            label: "OP Patient",
+                            detail: "Outpatient visit",
+                          },
+                          {
+                            value: "IP",
+                            label: "IP Patient",
+                            detail: "Inpatient stay",
+                          },
+                        ].map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className={`patient-type-option ${option.value === "OP" ? "op-option" : "ip-option"}${patientType === option.value ? " selected" : ""}`}
+                            aria-pressed={patientType === option.value}
+                            onClick={() => {
+                              setPatientType(option.value);
+                              setValidationErrors((prev) => ({
+                                ...prev,
+                                patientType: "",
+                              }));
+                            }}
+                          >
+                            <span className="patient-type-option-title">
+                              {option.value === "OP" ? (
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                  <circle cx="10" cy="7" r="3" />
+                                  <path d="M4 20v-1a6 6 0 0 1 12 0v1M19 8v6M16 11h6" />
+                                </svg>
+                              ) : (
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                  <path d="M3 21h18M5 21V5h14v16M9 9h2m2 0h2m-6 4h2m2 0h2M10 21v-4h4v4" />
+                                  <path d="M12 2v4m-2-2h4" />
+                                </svg>
+                              )}
+                              <strong>{option.label}</strong>
+                            </span>
+                            <span>{option.detail}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {validationErrors.patientType && (
+                        <span
+                          id="invoice-validation-patientType"
+                          className="pr-field-error"
+                          tabIndex={-1}
+                          role="alert"
+                        >
+                          Please select a Patient Type (OP or IP) to continue.
+                        </span>
+                      )}
+                      {patientType && (
+                        <div className="patient-type-current">
+                          Selected patient type: <strong>{patientType}</strong>
+                        </div>
+                      )}
+                    </section>
+                  )}
                 </div>
               )}
 
               {/* PAGE 2: Admission & Room Details */}
               {activeStep === 2 && (
                 <div className="step-content">
-                  <h2>Admission & Stay Details</h2>
+                  <h2>
+                    {patientType === "OP"
+                      ? "OP Visit Details"
+                      : "Admission & Stay Details"}
+                  </h2>
                   <div className="field-grid">
-                    <div className="modern-field">
-                      <label>Admission Date</label>
-                      <input
-                        type="date"
-                        aria-invalid={Boolean(validationErrors.admissionDate)}
-                        className={
-                          validationErrors.admissionDate
-                            ? "pr-input--error"
-                            : ""
-                        }
-                        value={admissionData.admissionDate}
-                        onChange={(e) =>
-                          setAdmissionData({
-                            ...admissionData,
-                            admissionDate: e.target.value,
-                          })
-                        }
-                        onInput={() =>
-                          setValidationErrors((prev) => ({
-                            ...prev,
-                            admissionDate: "",
-                          }))
-                        }
-                      />
-                      {validationErrors.admissionDate && (
-                        <span className="pr-field-error">
-                          {validationErrors.admissionDate}
-                        </span>
-                      )}
-                    </div>
-                    <div className="modern-field">
-                      <label>Discharge Date</label>
-                      <input
-                        type="date"
-                        aria-invalid={Boolean(validationErrors.dischargeDate)}
-                        className={
-                          validationErrors.dischargeDate
-                            ? "pr-input--error"
-                            : ""
-                        }
-                        value={admissionData.dischargeDate}
-                        onChange={(e) =>
-                          setAdmissionData({
-                            ...admissionData,
-                            dischargeDate: e.target.value,
-                          })
-                        }
-                        onInput={() =>
-                          setValidationErrors((prev) => ({
-                            ...prev,
-                            dischargeDate: "",
-                          }))
-                        }
-                      />
-                      {validationErrors.dischargeDate && (
-                        <span className="pr-field-error">
-                          {validationErrors.dischargeDate}
-                        </span>
-                      )}
-                    </div>
+                    {patientType === "IP" ? (
+                      <>
+                        <div className="modern-field">
+                          <label>Admission Date</label>
+                          <input
+                            id="invoice-admissionDate"
+                            type="date"
+                            aria-invalid={Boolean(
+                              validationErrors.admissionDate,
+                            )}
+                            className={
+                              validationErrors.admissionDate
+                                ? "pr-input--error"
+                                : ""
+                            }
+                            value={admissionData.admissionDate}
+                            onChange={(e) =>
+                              setAdmissionData({
+                                ...admissionData,
+                                admissionDate: e.target.value,
+                              })
+                            }
+                            onInput={() =>
+                              setValidationErrors((prev) => ({
+                                ...prev,
+                                admissionDate: "",
+                              }))
+                            }
+                          />
+                          {validationErrors.admissionDate && (
+                            <span className="pr-field-error">
+                              {validationErrors.admissionDate}
+                            </span>
+                          )}
+                        </div>
+                        <div className="modern-field">
+                          <label>Discharge Date</label>
+                          <input
+                            id="invoice-dischargeDate"
+                            type="date"
+                            aria-invalid={Boolean(
+                              validationErrors.dischargeDate,
+                            )}
+                            className={
+                              validationErrors.dischargeDate
+                                ? "pr-input--error"
+                                : ""
+                            }
+                            value={admissionData.dischargeDate}
+                            onChange={(e) =>
+                              setAdmissionData({
+                                ...admissionData,
+                                dischargeDate: e.target.value,
+                              })
+                            }
+                            onInput={() =>
+                              setValidationErrors((prev) => ({
+                                ...prev,
+                                dischargeDate: "",
+                              }))
+                            }
+                          />
+                          {validationErrors.dischargeDate && (
+                            <span className="pr-field-error">
+                              {validationErrors.dischargeDate}
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="modern-field">
+                        <label>Visit Date</label>
+                        <input
+                          id="invoice-visitDate"
+                          type="date"
+                          aria-invalid={Boolean(validationErrors.visitDate)}
+                          className={
+                            validationErrors.visitDate ? "pr-input--error" : ""
+                          }
+                          value={visitDate}
+                          onChange={(e) => setVisitDate(e.target.value)}
+                          onInput={() =>
+                            setValidationErrors((prev) => ({
+                              ...prev,
+                              visitDate: "",
+                            }))
+                          }
+                        />
+                        {validationErrors.visitDate && (
+                          <span className="pr-field-error">
+                            {validationErrors.visitDate}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="modern-field">
                       <label>Consultant Doctor</label>
                       <div className="dropdown-input-wrapper doctor-select-wrapper">
                         <select
-                          aria-invalid={Boolean(validationErrors.consultant)}
-                          className={`doctor-select${validationErrors.consultant ? " pr-input--error" : ""}`}
-                          value={admissionData.consultant}
+                          className="doctor-select"
+                          value={admissionData.doctorId || ""}
                           onChange={(e) => {
-                            setAdmissionData({
-                              ...admissionData,
-                              consultant: e.target.value,
-                            });
-                            setValidationErrors((prev) => ({
+                            const selectedDoctor = doctorOptions.find(
+                              (doctor) => String(doctor.id) === e.target.value,
+                            );
+
+                            setAdmissionData((prev) => ({
                               ...prev,
-                              consultant: "",
+                              doctorId: selectedDoctor?.id || "",
+                              consultant: selectedDoctor?.name || "",
                             }));
                           }}
                         >
-                          <option value="">Select consultant doctor</option>
-                          {doctorOptions.map((d) => (
-                            <option key={d} value={d}>
-                              {d}
+                          <option value="">Select Doctor</option>
+
+                          {doctorOptions.map((doctor) => (
+                            <option key={doctor.id} value={doctor.id}>
+                              {doctor.name}
                             </option>
                           ))}
                         </select>
@@ -1400,189 +1668,224 @@ const Invoice = () => {
                         </span>
                       )}
                     </div>
-                    <div className="modern-field readonly">
-                      <label>Calculated Days</label>
-                      <input type="text" value={calculatedDays} readOnly />
-                    </div>
+                    {patientType === "IP" && (
+                      <div className="modern-field readonly">
+                        <label>Calculated Days</label>
+                        <input type="text" value={calculatedDays} readOnly />
+                      </div>
+                    )}
                   </div>
 
                   <div className="spacer-y" style={{ height: "40px" }}></div>
 
                   <div className="section-header-row">
-                    <h3>Room & Accomodation</h3>
-                    <button
-                      className="add-row-btn"
-                      onClick={() =>
-                        setRoomCharges([
-                          ...roomCharges,
-                          {
-                            room: "",
-                            days: 0,
-                            rate: 0,
-                            amount: 0,
-                            showList: false,
-                          },
-                        ])
-                      }
-                    >
-                      + Add Room
-                    </button>
+                    <h3>
+                      Room & Accommodation
+                      {patientType === "OP" && (
+                        <span className="optional-label">Optional</span>
+                      )}
+                    </h3>
+                    {patientType === "IP" || showOpRoomSection ? (
+                      <button
+                        className="add-row-btn"
+                        onClick={() =>
+                          setRoomCharges([
+                            ...roomCharges,
+                            {
+                              room: "",
+                              days: 0,
+                              rate: 0,
+                              amount: 0,
+                              showList: false,
+                            },
+                          ])
+                        }
+                      >
+                        + Add Room
+                      </button>
+                    ) : (
+                      <button
+                        className="add-row-btn"
+                        onClick={() => setShowOpRoomSection(true)}
+                      >
+                        + Add Room
+                      </button>
+                    )}
                   </div>
-                  <div className="dynamic-table-container">
-                    <table className="wizard-table">
-                      <thead>
-                        <tr>
-                          <th>Room/Bed</th>
-                          <th>Days</th>
-                          <th>Rate</th>
-                          <th>Amount</th>
-                          <th></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {roomCharges.map((row, index) => (
-                          <tr key={index}>
-                            <td
-                              className="relative"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <div
-                                className={`dropdown-input-wrapper ${row.showList ? "open" : ""}`}
+                  {(patientType === "IP" || showOpRoomSection) && (
+                    <div className="dynamic-table-container">
+                      <table className="wizard-table">
+                        <thead>
+                          <tr>
+                            <th>Room/Bed</th>
+                            <th>Days</th>
+                            <th>Rate</th>
+                            <th>Amount</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roomCharges.map((row, index) => (
+                            <tr key={index}>
+                              <td
+                                className="relative"
+                                onClick={(e) => e.stopPropagation()}
                               >
+                                <div
+                                  className={`dropdown-input-wrapper ${row.showList ? "open" : ""}`}
+                                >
+                                  <input
+                                    type="text"
+                                    value={row.room}
+                                    placeholder="Search Room..."
+                                    onFocus={() => {
+                                      const newRows = [...roomCharges];
+                                      newRows[index].showList = true;
+                                      setRoomCharges(newRows);
+                                    }}
+                                    onChange={(e) =>
+                                      handleRoomRowChange(
+                                        index,
+                                        "room",
+                                        e.target.value,
+                                      )
+                                    }
+                                  />
+                                  <div className="dropdown-chevron">▼</div>
+                                  {row.showList && (
+                                    <div className="table-dropdown">
+                                      {roomFetchStatus === "loading" && (
+                                        <div className="table-dropdown-item">
+                                          Loading rooms...
+                                        </div>
+                                      )}
+                                      {roomFetchStatus === "failed" && (
+                                        <div className="table-dropdown-item">
+                                          {roomError || "Failed to fetch rooms"}
+                                        </div>
+                                      )}
+                                      {(row.room
+                                        ? roomOptions.filter((opt) =>
+                                            `${opt.name} ${opt.group}`
+                                              .toLowerCase()
+                                              .includes(row.room.toLowerCase()),
+                                          )
+                                        : roomOptions
+                                      ).map((opt) => (
+                                        <div
+                                          key={opt.id}
+                                          className="table-dropdown-item"
+                                          onClick={() => {
+                                            const newRows = [...roomCharges];
+                                            newRows[index].room = opt.name;
+                                            newRows[index].rate = opt.rate;
+                                            if (
+                                              !newRows[index].days ||
+                                              newRows[index].days === 0
+                                            ) {
+                                              newRows[index].days = 1;
+                                            }
+                                            newRows[index].amount =
+                                              (parseFloat(
+                                                newRows[index].days,
+                                              ) || 1) * opt.rate;
+                                            newRows[index].showList = false;
+                                            setRoomCharges(newRows);
+                                          }}
+                                        >
+                                          {opt.name} - {opt.group}
+                                        </div>
+                                      ))}
+                                      {roomFetchStatus !== "loading" &&
+                                        roomFetchStatus !== "failed" &&
+                                        roomOptions.length === 0 && (
+                                          <div className="table-dropdown-item">
+                                            No rooms found
+                                          </div>
+                                        )}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
                                 <input
-                                  type="text"
-                                  value={row.room}
-                                  placeholder="Search Room..."
+                                  type="number"
+                                  min="0"
+                                  value={row.days}
                                   onFocus={() => {
-                                    const newRows = [...roomCharges];
-                                    newRows[index].showList = true;
-                                    setRoomCharges(newRows);
+                                    if (Number(row.days) === 0) {
+                                      handleRoomRowChange(index, "days", "");
+                                    }
                                   }}
                                   onChange={(e) =>
                                     handleRoomRowChange(
                                       index,
-                                      "room",
+                                      "days",
                                       e.target.value,
                                     )
                                   }
                                 />
-                                <div className="dropdown-chevron">▼</div>
-                                {row.showList && (
-                                  <div className="table-dropdown">
-                                    {roomFetchStatus === "loading" && (
-                                      <div className="table-dropdown-item">
-                                        Loading rooms...
-                                      </div>
-                                    )}
-                                    {roomFetchStatus === "failed" && (
-                                      <div className="table-dropdown-item">
-                                        {roomError || "Failed to fetch rooms"}
-                                      </div>
-                                    )}
-                                    {(row.room
-                                      ? roomOptions.filter((opt) =>
-                                        `${opt.name} ${opt.group}`
-                                          .toLowerCase()
-                                          .includes(row.room.toLowerCase()),
-                                      )
-                                      : roomOptions
-                                    ).map((opt) => (
-                                      <div
-                                        key={opt.id}
-                                        className="table-dropdown-item"
-                                        onClick={() => {
-                                          const newRows = [...roomCharges];
-                                          newRows[index].room = opt.name;
-                                          newRows[index].rate = opt.rate;
-                                          if (
-                                            !newRows[index].days ||
-                                            newRows[index].days === 0
-                                          ) {
-                                            newRows[index].days = 1;
-                                          }
-                                          newRows[index].amount =
-                                            (parseFloat(newRows[index].days) ||
-                                              1) * opt.rate;
-                                          newRows[index].showList = false;
-                                          setRoomCharges(newRows);
-                                        }}
-                                      >
-                                        {opt.name} - {opt.group}
-                                      </div>
-                                    ))}
-                                    {roomFetchStatus !== "loading" &&
-                                      roomFetchStatus !== "failed" &&
-                                      roomOptions.length === 0 && (
-                                        <div className="table-dropdown-item">
-                                          No rooms found
-                                        </div>
-                                      )}
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                min="0"
-                                value={row.days}
-                                onFocus={() => {
-                                  if (Number(row.days) === 0) {
-                                    handleRoomRowChange(index, "days", "");
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={row.rate}
+                                  onFocus={() => {
+                                    if (Number(row.rate) === 0) {
+                                      handleRoomRowChange(index, "rate", "");
+                                    }
+                                  }}
+                                  onChange={(e) =>
+                                    handleRoomRowChange(
+                                      index,
+                                      "rate",
+                                      e.target.value,
+                                    )
                                   }
-                                }}
-                                onChange={(e) =>
-                                  handleRoomRowChange(
-                                    index,
-                                    "days",
-                                    e.target.value,
-                                  )
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                min="0"
-                                value={row.rate}
-                                onFocus={() => {
-                                  if (Number(row.rate) === 0) {
-                                    handleRoomRowChange(index, "rate", "");
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="text"
+                                  value={row.amount}
+                                  readOnly
+                                />
+                              </td>
+                              <td>
+                                <button
+                                  className="row-del-btn"
+                                  onClick={() =>
+                                    setRoomCharges(
+                                      roomCharges.filter((_, i) => i !== index),
+                                    )
                                   }
-                                }}
-                                onChange={(e) =>
-                                  handleRoomRowChange(
-                                    index,
-                                    "rate",
-                                    e.target.value,
-                                  )
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input type="text" value={row.amount} readOnly />
-                            </td>
-                            <td>
-                              <button
-                                className="row-del-btn"
-                                onClick={() =>
-                                  setRoomCharges(
-                                    roomCharges.filter((_, i) => i !== index),
-                                  )
-                                }
-                              >
-                                ✕
-                              </button>
-                            </td>
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          <tr className="table-total-row">
+                            <td colSpan="3">Room Total</td>
+                            <td colSpan="2">₹{totals.roomTotal.toFixed(2)}</td>
                           </tr>
-                        ))}
-                        <tr className="table-total-row">
-                          <td colSpan="3">Room Total</td>
-                          <td colSpan="2">₹{totals.roomTotal.toFixed(2)}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {patientType === "OP" && showOpRoomSection && (
+                    <button
+                      type="button"
+                      className="skip-room-btn"
+                      onClick={() => {
+                        setRoomCharges(createInitialRoomCharges());
+                        setShowOpRoomSection(false);
+                      }}
+                    >
+                      Skip room accommodation
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1652,12 +1955,12 @@ const Invoice = () => {
                                   <div className="table-dropdown">
                                     {(row.treatment
                                       ? treatmentOptions.filter((opt) =>
-                                        opt.name
-                                          .toLowerCase()
-                                          .includes(
-                                            row.treatment.toLowerCase(),
-                                          ),
-                                      )
+                                          opt.name
+                                            .toLowerCase()
+                                            .includes(
+                                              row.treatment.toLowerCase(),
+                                            ),
+                                        )
                                       : treatmentOptions
                                     ).map((opt) => (
                                       <div
@@ -2200,24 +2503,24 @@ const Invoice = () => {
                         </svg>
                         Print Preview Copy
                       </button>
-                      <button
-                        className="nav-btn success"
-                        disabled={createStatus === "loading"}
-                        onClick={handleGenerateAndPrint}
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                        >
-                          <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
-                          <polyline points="13 2 13 9 20 9" />
-                        </svg>
-                        {createStatus === "loading"
-                          ? "Generating..."
-                          : "Generate & Print"}
-                      </button>
+                      {(patientType === "OP" || patientType === "IP") && (
+  <button
+    className="nav-btn success"
+    disabled={createStatus === "loading"}
+    onClick={handleGenerateAndPrint}
+  >
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+      <polyline points="13 2 13 9 20 9" />
+    </svg>
+    {createStatus === "loading" ? "Generating..." : "Generate & Print"}
+  </button>
+)}
                     </>
                   ) : null}
                 </div>
@@ -2280,7 +2583,9 @@ const Invoice = () => {
               </div>
               <button
                 className="patient-details-drawer-close"
-                onClick={() => setPatientDrawer({ isOpen: false, formData: null })}
+                onClick={() =>
+                  setPatientDrawer({ isOpen: false, formData: null })
+                }
                 type="button"
                 aria-label="Close drawer"
               >
@@ -2291,10 +2596,14 @@ const Invoice = () => {
             <div className="patient-details-drawer-body">
               {/* Personal Information */}
               <div className="patient-details-section">
-                <h3 className="patient-details-section-title">Personal Information</h3>
+                <h3 className="patient-details-section-title">
+                  Personal Information
+                </h3>
                 <div className="patient-details-form-grid">
                   <div className="patient-details-form-group patient-details-form-group--full">
-                    <label className="patient-details-label">Patient Full Name *</label>
+                    <label className="patient-details-label">
+                      Patient Full Name *
+                    </label>
                     <input
                       type="text"
                       name="name"
@@ -2304,7 +2613,9 @@ const Invoice = () => {
                     />
                   </div>
                   <div className="patient-details-form-group">
-                    <label className="patient-details-label">Age (years) *</label>
+                    <label className="patient-details-label">
+                      Age (years) *
+                    </label>
                     <input
                       type="number"
                       name="age"
@@ -2328,7 +2639,9 @@ const Invoice = () => {
                     </select>
                   </div>
                   <div className="patient-details-form-group">
-                    <label className="patient-details-label">Mobile Number *</label>
+                    <label className="patient-details-label">
+                      Mobile Number *
+                    </label>
                     <input
                       type="text"
                       name="phone"
@@ -2338,7 +2651,9 @@ const Invoice = () => {
                     />
                   </div>
                   <div className="patient-details-form-group patient-details-form-group--full">
-                    <label className="patient-details-label">Email Address (optional)</label>
+                    <label className="patient-details-label">
+                      Email Address (optional)
+                    </label>
                     <input
                       type="email"
                       name="email"
@@ -2352,10 +2667,14 @@ const Invoice = () => {
 
               {/* Address Information */}
               <div className="patient-details-section">
-                <h3 className="patient-details-section-title">Address Information</h3>
+                <h3 className="patient-details-section-title">
+                  Address Information
+                </h3>
                 <div className="patient-details-form-grid">
                   <div className="patient-details-form-group patient-details-form-group--full">
-                    <label className="patient-details-label">House Name / Building</label>
+                    <label className="patient-details-label">
+                      House Name / Building
+                    </label>
                     <input
                       type="text"
                       name="houseName"
@@ -2365,7 +2684,9 @@ const Invoice = () => {
                     />
                   </div>
                   <div className="patient-details-form-group">
-                    <label className="patient-details-label">Village / City *</label>
+                    <label className="patient-details-label">
+                      Village / City *
+                    </label>
                     <input
                       type="text"
                       name="city"
@@ -2411,7 +2732,9 @@ const Invoice = () => {
             <div className="patient-details-drawer-footer">
               <button
                 className="patient-details-action-btn patient-details-action-btn--edit"
-                onClick={() => setPatientDrawer({ isOpen: false, formData: null })}
+                onClick={() =>
+                  setPatientDrawer({ isOpen: false, formData: null })
+                }
                 type="button"
               >
                 Cancel
@@ -2433,5 +2756,3 @@ const Invoice = () => {
 };
 
 export default Invoice;
-
-
